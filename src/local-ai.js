@@ -537,7 +537,20 @@ const FALLBACK_COPY = {
  * @param {string} language - Language code (en, es, fr, de, zh, ar, pt, tr, hi, ru)
  * @returns {Promise<{success: boolean, copy: string, message: string}>}
  */
-export async function generateAdCopy(inputs, language = 'en') {
+const LANGUAGE_NAMES = {
+  en: 'English',
+  es: 'Spanish',
+  fr: 'French',
+  de: 'German',
+  zh: 'Chinese',
+  ar: 'Arabic',
+  pt: 'Portuguese',
+  tr: 'Turkish',
+  hi: 'Hindi',
+  ru: 'Russian'
+};
+
+export async function generateAdCopy(inputs, language = 'en', options = {}) {
   try {
     // Get appropriate prompt for language and goal
     const goal = inputs.goal || 'awareness';
@@ -550,6 +563,13 @@ export async function generateAdCopy(inputs, language = 'en') {
     // Build full prompt with input context
     const fullPrompt = `${prompt}
 
+  STRICT OUTPUT RULES:
+  - Return ad copy only in ${LANGUAGE_NAMES[language] || 'English'}.
+  - Do not translate to any other language.
+  - Keep tone creative and conversion-focused for ${LANGUAGE_NAMES[language] || 'English'} speakers.
+  - Keep output under 280 characters unless platform requires less.
+  - Return plain text only (no JSON, no markdown, no bullets).
+
 Brand: ${inputs.brand || 'Unknown Brand'}
 Description: ${inputs.description || 'No description'}
 Target Audience: ${inputs.audience || 'General audience'}
@@ -559,12 +579,12 @@ Additional Notes: ${inputs.notes || 'None'}
 Generate the ad copy now:`;
 
     // Try to call LocalAI
-    const result = await callLocalAI(fullPrompt, language);
+    const result = await callLocalAI(fullPrompt, options);
     
     if (result.success) {
       return {
         success: true,
-        copy: result.copy,
+        copy: cleanGeneratedCopy(result.copy),
         message: `✅ Generated in ${language.toUpperCase()} using LocalAI`,
         source: 'localai'
       };
@@ -581,63 +601,62 @@ Generate the ad copy now:`;
 
 /**
  * Call LocalAI API
- * Supports both Ollama and OpenAI-compatible formats
+ * LocalAI only (OpenAI-compatible LocalAI endpoint)
  * @param {string} prompt - The prompt to send
- * @param {string} language - Language code
+ * @param {Object} options - endpoint/model options
  * @returns {Promise<{success: boolean, copy: string}>}
  */
-async function callLocalAI(prompt, language = 'en') {
-  const endpoints = [
-    { url: 'http://localhost:11434/api/generate', type: 'ollama' },
-    { url: 'http://localhost:8000/v1/chat/completions', type: 'openai' },
-  ];
-  
-  for (const endpoint of endpoints) {
-    try {
-      const response = await fetch(endpoint.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          endpoint.type === 'ollama' 
-            ? { model: 'mistral', prompt, stream: false }
-            : {
-                model: 'gpt-3.5-turbo',
-                messages: [{ role: 'user', content: prompt }],
-                temperature: 0.7,
-                max_tokens: 300
-              }
-        )
-      });
-      
-      if (!response.ok) continue;
-      
-      const data = await response.json();
-      const copy = parseAIResponse(data, endpoint.type);
-      
-      if (copy && copy.trim().length > 0) {
-        return { success: true, copy };
-      }
-    } catch (e) {
-      continue;
+async function callLocalAI(prompt, options = {}) {
+  const endpoint = options.endpoint || 'http://localhost:8080/v1/chat/completions';
+  const model = options.model || 'mistral';
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.8,
+        max_tokens: 240
+      })
+    });
+
+    if (!response.ok) {
+      return { success: false, copy: '' };
     }
+
+    const data = await response.json();
+    const copy = parseAIResponse(data);
+
+    if (copy && copy.trim().length > 0) {
+      return { success: true, copy };
+    }
+  } catch (e) {
+    return { success: false, copy: '' };
   }
-  
+
   return { success: false, copy: '' };
 }
 
 /**
- * Parse AI response based on API type
+ * Parse LocalAI response payload
  */
-function parseAIResponse(data, type) {
+function parseAIResponse(data) {
   try {
-    if (type === 'ollama') {
-      return data.response || '';
-    } else if (type === 'openai') {
-      return data.choices?.[0]?.message?.content || '';
-    }
+    return data.choices?.[0]?.message?.content || data.response || '';
   } catch (e) {
     return '';
   }
+}
+
+function cleanGeneratedCopy(copy) {
+  return String(copy)
+    .replace(/^```[a-zA-Z]*\n?/g, '')
+    .replace(/```$/g, '')
+    .replace(/^\s*[-*]\s+/gm, '')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
 }
 
 /**

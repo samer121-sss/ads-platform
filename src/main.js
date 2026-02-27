@@ -5,14 +5,14 @@
 
 import { generateAdCopy, simulateThinkingDelay } from './local-ai.js';
 import { t, getLanguages, getLanguageName } from './i18n.js';
-import { analyzeCreativeSpecs, optimizeForPlatform, validateCopy } from './creative-specs.js';
-import { optimizeForMeta, estimateBudget } from './meta-optimizer.js';
-import { getImageOptimizations } from './media-analyzer.js';
+import { analyzeCreativeSpecs, validateCopy } from './creative-specs.js';
+import { estimateBudget } from './meta-optimizer.js';
 
 // App State
 const appState = {
   currentLanguage: 'en',
-  localAIEndpoint: 'http://localhost:11434/api/generate',
+  localAIEndpoint: 'http://localhost:8080/v1/chat/completions',
+  localAIModel: 'mistral',
   isConnected: false,
   history: []
 };
@@ -55,6 +55,11 @@ function buildUI() {
         <div class="header-content">
           <h1>${t('appTitle', appState.currentLanguage)}</h1>
           <p class="subtitle">${t('appSubtitle', appState.currentLanguage)}</p>
+          <div class="hero-badges">
+            <span class="hero-badge">LocalAI Only</span>
+            <span class="hero-badge">10 Languages</span>
+            <span class="hero-badge">Creative Ads</span>
+          </div>
         </div>
         <div class="header-controls">
           <select id="languageSelect" class="language-select">
@@ -73,6 +78,7 @@ function buildUI() {
         <!-- Form Section -->
         <section class="form-section">
           <h2>${t('generateButton', appState.currentLanguage)}</h2>
+          <p class="section-helper">Your ad copy will be generated in <strong>${getLanguageName(appState.currentLanguage)}</strong>.</p>
           
           <form id="adForm" class="ad-form">
             <div class="form-group">
@@ -107,6 +113,13 @@ function buildUI() {
                   <option value="other">${t('other', appState.currentLanguage)}</option>
                 </select>
               </div>
+            </div>
+
+            <div class="creative-tips">
+              <span class="tip-pill">Hook fast</span>
+              <span class="tip-pill">Clear CTA</span>
+              <span class="tip-pill">Audience-first</span>
+              <span class="tip-pill">Native tone</span>
             </div>
 
             <div class="form-group">
@@ -169,12 +182,23 @@ function buildUI() {
               
               <div class="form-group">
                 <label>${t('endpoint', appState.currentLanguage)}</label>
-                <input type="text" id="endpointInput" value="${appState.localAIEndpoint}" placeholder="http://localhost:11434/api/generate">
+                <input type="text" id="endpointInput" value="${appState.localAIEndpoint}" placeholder="http://localhost:8080/v1/chat/completions">
               </div>
 
               <div class="form-group">
                 <label>${t('model', appState.currentLanguage)}</label>
-                <input type="text" id="modelInput" placeholder="mistral" value="mistral">
+                <input type="text" id="modelInput" placeholder="mistral" value="${appState.localAIModel || 'mistral'}">
+              </div>
+
+              <div class="linux-install-card">
+                <h4>Linux LocalAI Quick Install</h4>
+                <ol>
+                  <li>Download Linux binary from LocalAI GitHub Releases.</li>
+                  <li>Make it executable: <code>chmod +x local-ai-*</code></li>
+                  <li>Run it: <code>./local-ai-*</code></li>
+                  <li>Use endpoint: <code>http://localhost:8080/v1/chat/completions</code></li>
+                </ol>
+                <p class="install-note">WebUI is available at <code>http://localhost:8080</code>.</p>
               </div>
 
               <div class="status-indicator ${appState.isConnected ? 'connected' : 'disconnected'}">
@@ -286,13 +310,14 @@ async function handleGenerateSubmit(e) {
     await simulateThinkingDelay(1000);
 
     // Generate ad copy
-    const result = await generateAdCopy(inputs, appState.currentLanguage);
+    const result = await generateAdCopy(inputs, appState.currentLanguage, {
+      endpoint: appState.localAIEndpoint,
+      model: appState.localAIModel
+    });
 
     // Analyze and optimize
     const specs = analyzeCreativeSpecs(result.copy, inputs.platform);
-    const optimized = optimizeForPlatform(result.copy, inputs.platform);
     const validation = validateCopy(result.copy);
-    const metaOptimized = optimizeForMeta(result.copy, inputs.goal);
     const budget = estimateBudget(inputs.goal, 'US', 7);
 
     // Display results
@@ -373,6 +398,7 @@ async function copyToClipboard() {
 // Save settings
 function saveSettings() {
   appState.localAIEndpoint = uiElements.endpointInput.value;
+  appState.localAIModel = uiElements.modelInput.value || 'mistral';
   saveState();
   testConnection();
 }
@@ -389,9 +415,10 @@ async function testConnection() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'mistral',
-        prompt: 'Hello',
-        stream: false
+        model: appState.localAIModel || 'mistral',
+        messages: [{ role: 'user', content: 'health-check' }],
+        max_tokens: 8,
+        temperature: 0.1
       })
     });
 
@@ -414,14 +441,17 @@ async function checkLocalAIConnection() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'mistral',
-        prompt: 'ping',
-        stream: false
+        model: appState.localAIModel || 'mistral',
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: 8,
+        temperature: 0.1
       })
     });
     appState.isConnected = response.ok;
+    updateConnectionStatus();
   } catch (error) {
     appState.isConnected = false;
+    updateConnectionStatus();
   }
 }
 
